@@ -1,0 +1,6 @@
+venv/
+__pycache__/
+*.pyc
+codnito_cellarium_history.json
+codnito_cellarium_settings.json
+*.json
