@@ -4,6 +4,7 @@ import pyperclip
 import json
 import os
 import time
+import subprocess
 
 # --- НАСТРОЙКИ (по умолчанию) ---
 DEFAULT_MAX_RECORDS = 200
@@ -176,8 +177,19 @@ def on_right_click(event):
         pyperclip.copy(text)
         last_clipboard = text
 
+def paste_with_alt_tab():
+    try:
+        time.sleep(0.2)
+        # Переключаемся на предыдущее окно (Alt+Tab)
+        subprocess.run(['xdotool', 'key', 'alt+Tab'], check=True)
+        time.sleep(0.2)
+        # Вставляем Ctrl+V
+        subprocess.run(['xdotool', 'key', 'ctrl+v'], check=True)
+    except Exception as e:
+        print(f"Ошибка вставки: {e}")
+
 def on_enter_key(event):
-    """Enter на выбранном сообщении: копирует в буфер"""
+    """Enter на выбранном сообщении: копирует в буфер и вставляет через Alt+Tab"""
     global ignore_until, last_clipboard
     selection = listbox.curselection()
     if not selection:
@@ -193,6 +205,9 @@ def on_enter_key(event):
         ignore_until = time.time() + 1.5
         pyperclip.copy(text)
         last_clipboard = text
+        
+        # Вызываем вставку через Alt+Tab (в фоне)
+        root.after(100, paste_with_alt_tab)
 
 def on_ctrl_c_in_listbox(event):
     """Блокируем Ctrl+C в списке, чтобы не было лагов"""
@@ -420,9 +435,8 @@ root.configure(bg=BG_COLOR)
 
 # --- УСТАНОВКА ИКОНКИ ОКНА ---
 try:
-    # Ищем иконку в папке, где лежит main.py
     icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c_cel.png')
-    icon = tk.PhotoImage(file='c_cel_64.png')
+    icon = tk.PhotoImage(file=icon_path)
     root.iconphoto(True, icon)
 except Exception as e:
     print(f"Не удалось загрузить иконку: {e}")
@@ -512,13 +526,23 @@ text_preview.bind("<Control-c>", on_ctrl_c_in_preview)
 text_preview.bind("<Control-a>", lambda e: (text_preview.tag_add(tk.SEL, "1.0", tk.END), "break")[1])
 
 # Привязки событий
-listbox.bind("<Button-1>", on_left_click)              # Одинарный левый — закрыть панель (с задержкой)
-listbox.bind("<Double-Button-1>", on_left_double_click) # Двойной левый — открыть панель
-listbox.bind("<Button-3>", on_right_click)              # Правый клик — копировать в буфер
-listbox.bind("<Return>", on_enter_key)                  # Enter — копировать в буфер
-listbox.bind("<Control-c>", on_ctrl_c_in_listbox)       # Блокируем Ctrl+C в списке
+listbox.bind("<Button-1>", on_left_click)
+listbox.bind("<Double-Button-1>", on_left_double_click)
+listbox.bind("<Button-3>", on_right_click)
+listbox.bind("<Return>", on_enter_key)
+listbox.bind("<Control-c>", on_ctrl_c_in_listbox)
 
 root.after(1000, check_clipboard)
 update_listbox()
+
+# --- АВТОВЫДЕЛЕНИЕ ПЕРВОГО СООБЩЕНИЯ И ФОКУС НА СПИСОК ---
+def select_first_on_start():
+    if listbox.size() > 0:
+        listbox.selection_set(0)
+        listbox.activate(0)
+        listbox.see(0)
+    listbox.focus_set()  # <--- ФОКУС НА СПИСОК, ЧТОБЫ СТРЕЛОЧКИ РАБОТАЛИ
+
+select_first_on_start()
 
 root.mainloop()
