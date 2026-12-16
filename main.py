@@ -131,10 +131,12 @@ def check_clipboard():
     except:
         pass
     root.after(1000, check_clipboard)
-
+    
+    
 def on_left_click(event):
-    """Одинарный клик левой: закрывает панель (с задержкой)"""
+    """Одинарный клик левой: закрывает панель (с задержкой) и возвращает фокус списку"""
     global click_timer
+    listbox.focus_set()
     if click_timer is not None:
         root.after_cancel(click_timer)
     click_timer = root.after(250, hide_preview)
@@ -176,27 +178,52 @@ def on_right_click(event):
         ignore_until = time.time() + 1.5
         pyperclip.copy(text)
         last_clipboard = text
-
+        
+        
+    
 def paste_with_alt_tab():
+    """Активирует предыдущее окно из стека X11 и вставляет Ctrl+V"""
     try:
-        time.sleep(0.2)
-        # Переключаемся на предыдущее окно (Alt+Tab)
-        subprocess.run(['xdotool', 'key', 'alt+Tab'], check=True)
-        time.sleep(0.2)
-        # Вставляем Ctrl+V
-        subprocess.run(['xdotool', 'key', 'ctrl+v'], check=True)
+        # 1. Получаем стек окон снизу вверх (последнее — текущее активное)
+        output = subprocess.check_output(
+            ['xprop', '-root', '_NET_CLIENT_LIST_STACKING']
+        ).decode()
+        
+        # Извлекаем все hex-ID окон (например, 0x3a00007)
+        window_ids = [w.strip() for w in output.split('#')[1].split(',')]
+        
+        if len(window_ids) >= 2:
+            # Предпоследний ID в списке — окно, которое было активно до буфера
+            prev_win_id = window_ids[-2]
+            
+            # 2. Активируем предыдущее окно и ждём передачи фокуса
+            subprocess.run(['xdotool', 'windowactivate', '--sync', prev_win_id], check=True)
+            
+            # Пауза для стабилизации фокуса в целевом приложении
+            time.sleep(0.15)
+            
+            # 3. Нажимаем Ctrl+V со сбросом зажатых модификаторов
+            subprocess.run(['xdotool', 'key', '--clearmodifiers', 'ctrl+v'], check=True)
+        root.iconify()  # свернуть окно в панель задач
     except Exception as e:
         print(f"Ошибка вставки: {e}")
 
-def on_enter_key(event):
-    """Enter на выбранном сообщении: копирует в буфер и вставляет через Alt+Tab"""
+
+def on_enter_key(event=None):
+    """Enter на выбранном сообщении: копирует в буфер и вставляет в предыдущее окно"""
     global ignore_until, last_clipboard
+    
+    # Не перехватываем Enter, если открыто окно редактирования или настроек
+    for child in root.winfo_children():
+        if isinstance(child, tk.Toplevel):
+            return
+
     selection = listbox.curselection()
     if not selection:
-        return
+        return "break"
     idx = selection[0]
     if idx % 2 != 0: 
-        return
+        return "break"
     real_index = idx // 2
     ordered = get_ordered_history()
     
@@ -206,8 +233,13 @@ def on_enter_key(event):
         pyperclip.copy(text)
         last_clipboard = text
         
-        # Вызываем вставку через Alt+Tab (в фоне)
-        root.after(100, paste_with_alt_tab)
+        # Вызываем вставку в предыдущее окно
+        root.after(50, paste_with_alt_tab)
+        
+    return "break"
+
+
+        
 
 def on_ctrl_c_in_listbox(event):
     """Блокируем Ctrl+C в списке, чтобы не было лагов"""
@@ -529,7 +561,8 @@ text_preview.bind("<Control-a>", lambda e: (text_preview.tag_add(tk.SEL, "1.0", 
 listbox.bind("<Button-1>", on_left_click)
 listbox.bind("<Double-Button-1>", on_left_double_click)
 listbox.bind("<Button-3>", on_right_click)
-listbox.bind("<Return>", on_enter_key)
+root.bind("<Return>", on_enter_key)
+root.bind("<KP_Enter>", on_enter_key)
 listbox.bind("<Control-c>", on_ctrl_c_in_listbox)
 
 root.after(1000, check_clipboard)
@@ -544,5 +577,15 @@ def select_first_on_start():
     listbox.focus_set()  # <--- ФОКУС НА СПИСОК, ЧТОБЫ СТРЕЛОЧКИ РАБОТАЛИ
 
 select_first_on_start()
+
+def on_window_map(event):
+    if event.widget == root:
+        listbox.focus_set()
+        if listbox.size() > 0 and not listbox.curselection():
+            listbox.selection_set(0)
+            listbox.activate(0)
+
+root.bind("<Map>", on_window_map)
+
 
 root.mainloop()
