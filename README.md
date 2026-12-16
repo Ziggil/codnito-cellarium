@@ -2,7 +2,8 @@
 
 # CodnitoCellarium
 
-Менеджер буфера обмена с тёмной темой, историей и закреплением сообщений.
+Менеджер буфера обмена с тёмной темой, историей и закреплением сообщений. 
+**Linux/X11**
 
 ## Возможности
 
@@ -28,8 +29,21 @@ source venv/bin/activate
 3. Установи зависимости из requirements.txt:
 pip install -r requirements.txt
 
+**Для работы автовставки по Enter (Linux/X11) также требуется `xdotool`:**
+
+```bash
+sudo apt install xdotool
+```
+
+**Проверь, что xdotool установлен**:
+```bash
+which xdotool
+```
+
 4. Запусти программу:
 python3 main.py
+
+
 
 ## Использование
 
