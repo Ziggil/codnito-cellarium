@@ -418,6 +418,15 @@ root.title(APP_NAME)
 root.geometry("850x650") 
 root.configure(bg=BG_COLOR)
 
+# --- УСТАНОВКА ИКОНКИ ОКНА ---
+try:
+    # Ищем иконку в папке, где лежит main.py
+    icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'c_cel.png')
+    icon = tk.PhotoImage(file='c_cel_64.png')
+    root.iconphoto(True, icon)
+except Exception as e:
+    print(f"Не удалось загрузить иконку: {e}")
+
 load_settings()
 history = load_history()
 
@@ -447,7 +456,7 @@ style.map("TScrollbar", background=[('active', '#333333')])
 frame_top = ttk.Frame(root)
 frame_top.pack(pady=5, fill=tk.X)
 
-btn_pin = ttk.Button(frame_top, text="Закрепить", command=on_pin_selected)
+btn_pin = ttk.Button(frame_top, text="Закрепить/Открепить", command=on_pin_selected)
 btn_pin.pack(side=tk.LEFT, padx=3)
 
 btn_edit = ttk.Button(frame_top, text="Редактировать", command=open_edit_window)

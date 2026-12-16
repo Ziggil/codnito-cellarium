@@ -1,3 +1,5 @@
+![CodnitoCellarium](c_cel.png)
+
 # CodnitoCellarium
 
 Менеджер буфера обмена с тёмной темой, историей и закреплением сообщений.
