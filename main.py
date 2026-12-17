@@ -1,3 +1,4 @@
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 import pyperclip
@@ -5,6 +6,59 @@ import json
 import os
 import time
 import subprocess
+
+# --- ПРОВЕРКА НА ЗАПУЩЕННЫЙ ЭКЗЕМПЛЯР ---
+LOCK_FILE = "/tmp/codnito_cellarium.lock"
+
+def is_already_running():
+    """Проверяет, запущен ли уже CodnitoCellarium."""
+    if os.path.exists(LOCK_FILE):
+        try:
+            with open(LOCK_FILE, "r") as f:
+                pid = int(f.read().strip())
+            os.kill(pid, 0)
+            return pid
+        except (OSError, ValueError):
+            return None
+    return None
+
+def toggle_existing_window():
+    """Переключает окно: если активно — сворачивает, если нет — активирует."""
+    try:
+        # 1. Ищем окно CodnitoCellarium через wmctrl -l
+        result = subprocess.run(
+            ['wmctrl', '-l'],
+            capture_output=True, text=True, timeout=2
+        )
+        
+        win_id = None
+        for line in result.stdout.strip().split('\n'):
+            if 'CodnitoCellarium' in line:
+                win_id = line.split()[0]  # например, "0x02800038"
+                break
+        
+        if not win_id:
+            return False
+        
+        # 2. Преобразуем hex-ID в десятичное число
+        win_id_dec = int(win_id, 16)
+        
+        # 3. Получаем ID активного окна (десятичное)
+        active_id = subprocess.run(
+            ['xdotool', 'getactivewindow'],
+            capture_output=True, text=True, timeout=2
+        ).stdout.strip()
+        
+        # 4. Если окно уже активно — сворачиваем, иначе — активируем
+        if active_id == str(win_id_dec):
+            subprocess.run(['xdotool', 'windowminimize', str(win_id_dec)], check=True, timeout=2)
+        else:
+            subprocess.run(['wmctrl', '-i', '-a', win_id], check=True, timeout=2)
+        
+        return True
+    except Exception as e:
+        print(f"Ошибка переключения окна: {e}")
+    return False
 
 # --- НАСТРОЙКИ (по умолчанию) ---
 DEFAULT_MAX_RECORDS = 200
@@ -68,6 +122,16 @@ def get_ordered_history():
     normal = [item for item in history if not item.get("pinned")]
     return pinned + normal
 
+def trim_history():
+    """Удаляет самые старые обычные записи, если их больше max_records."""
+    pinned_count = sum(1 for item in history if item.get("pinned"))
+    normal_count = len(history) - pinned_count
+    if normal_count > max_records:
+        for i in range(len(history) - 1, -1, -1):
+            if not history[i].get("pinned"):
+                del history[i]
+                break
+
 # --- ОБНОВЛЕНИЕ СЧЁТЧИКА ---
 def update_counter():
     pinned_count = sum(1 for item in history if item.get("pinned"))
@@ -102,16 +166,7 @@ def add_to_history(text):
             return
 
     history.insert(0, {"text": text, "pinned": False})
-    
-    pinned_count = sum(1 for item in history if item.get("pinned"))
-    normal_count = len(history) - pinned_count
-    
-    if normal_count > max_records:
-        for i in range(len(history) - 1, -1, -1):
-            if not history[i].get("pinned"):
-                del history[i]
-                break
-
+    trim_history()
     save_history(history)
     update_listbox()
     last_clipboard = text
@@ -131,8 +186,7 @@ def check_clipboard():
     except:
         pass
     root.after(1000, check_clipboard)
-    
-    
+
 def on_left_click(event):
     """Одинарный клик левой: закрывает панель (с задержкой) и возвращает фокус списку"""
     global click_timer
@@ -178,36 +232,25 @@ def on_right_click(event):
         ignore_until = time.time() + 1.5
         pyperclip.copy(text)
         last_clipboard = text
-        
-        
-    
+
 def paste_with_alt_tab():
     """Активирует предыдущее окно из стека X11 и вставляет Ctrl+V"""
     try:
-        # 1. Получаем стек окон снизу вверх (последнее — текущее активное)
         output = subprocess.check_output(
-            ['xprop', '-root', '_NET_CLIENT_LIST_STACKING']
+            ['xprop', '-root', '_NET_CLIENT_LIST_STACKING'], timeout=2
         ).decode()
         
-        # Извлекаем все hex-ID окон (например, 0x3a00007)
         window_ids = [w.strip() for w in output.split('#')[1].split(',')]
         
         if len(window_ids) >= 2:
-            # Предпоследний ID в списке — окно, которое было активно до буфера
             prev_win_id = window_ids[-2]
-            
-            # 2. Активируем предыдущее окно и ждём передачи фокуса
-            subprocess.run(['xdotool', 'windowactivate', '--sync', prev_win_id], check=True)
-            
-            # Пауза для стабилизации фокуса в целевом приложении
+            subprocess.run(['xdotool', 'windowactivate', '--sync', prev_win_id], 
+                           check=True, timeout=2)
             time.sleep(0.15)
-            
-            # 3. Нажимаем Ctrl+V со сбросом зажатых модификаторов
-            subprocess.run(['xdotool', 'key', '--clearmodifiers', 'ctrl+v'], check=True)
-        root.iconify()  # свернуть окно в панель задач
+            subprocess.run(['xdotool', 'key', '--clearmodifiers', 'ctrl+v'], 
+                           check=True, timeout=2)
     except Exception as e:
         print(f"Ошибка вставки: {e}")
-
 
 def on_enter_key(event=None):
     """Enter на выбранном сообщении: копирует в буфер и вставляет в предыдущее окно"""
@@ -216,7 +259,7 @@ def on_enter_key(event=None):
     # Не перехватываем Enter, если открыто окно редактирования или настроек
     for child in root.winfo_children():
         if isinstance(child, tk.Toplevel):
-            return
+            return "break"
 
     selection = listbox.curselection()
     if not selection:
@@ -233,13 +276,9 @@ def on_enter_key(event=None):
         pyperclip.copy(text)
         last_clipboard = text
         
-        # Вызываем вставку в предыдущее окно
         root.after(50, paste_with_alt_tab)
         
     return "break"
-
-
-        
 
 def on_ctrl_c_in_listbox(event):
     """Блокируем Ctrl+C в списке, чтобы не было лагов"""
@@ -257,10 +296,11 @@ def show_preview(text):
     paned_window.add(right_frame, minsize=250)
 
 def hide_preview():
-    try:
-        paned_window.forget(right_frame)
-    except:
-        pass
+    if paned_window.winfo_ismapped():
+        try:
+            paned_window.forget(right_frame)
+        except:
+            pass
 
 def copy_from_preview():
     global ignore_until
@@ -459,6 +499,20 @@ def open_settings_window():
     btn_save_settings = ttk.Button(settings_win, text="Сохранить", command=save_settings_window)
     btn_save_settings.pack(pady=5)
 
+# Проверяем, запущен ли уже экземпляр
+existing_pid = is_already_running()
+if existing_pid:
+    if toggle_existing_window():
+        print("CodnitoCellarium: окно переключено.")
+        sys.exit(0)
+    else:
+        print("CodnitoCellarium уже запущен, но окно не найдено.")
+        sys.exit(0)
+
+# Записываем PID в lock-файл
+with open(LOCK_FILE, "w") as f:
+    f.write(str(os.getpid()))
+
 # --- ИНТЕРФЕЙС ---
 root = tk.Tk()
 root.title(APP_NAME)
@@ -561,8 +615,8 @@ text_preview.bind("<Control-a>", lambda e: (text_preview.tag_add(tk.SEL, "1.0", 
 listbox.bind("<Button-1>", on_left_click)
 listbox.bind("<Double-Button-1>", on_left_double_click)
 listbox.bind("<Button-3>", on_right_click)
-root.bind("<Return>", on_enter_key)
-root.bind("<KP_Enter>", on_enter_key)
+listbox.bind("<Return>", on_enter_key)
+listbox.bind("<KP_Enter>", on_enter_key)
 listbox.bind("<Control-c>", on_ctrl_c_in_listbox)
 
 root.after(1000, check_clipboard)
@@ -574,7 +628,7 @@ def select_first_on_start():
         listbox.selection_set(0)
         listbox.activate(0)
         listbox.see(0)
-    listbox.focus_set()  # <--- ФОКУС НА СПИСОК, ЧТОБЫ СТРЕЛОЧКИ РАБОТАЛИ
+    listbox.focus_set()
 
 select_first_on_start()
 
@@ -587,5 +641,13 @@ def on_window_map(event):
 
 root.bind("<Map>", on_window_map)
 
+def on_exit():
+    try:
+        os.remove(LOCK_FILE)
+    except:
+        pass
+    root.destroy()
+
+root.protocol("WM_DELETE_WINDOW", on_exit)
 
 root.mainloop()
